@@ -1,0 +1,45 @@
+name: Rejoindre
+on:
+  issues:
+    types: [opened]
+permissions: {}
+concurrency: rejoindre
+jobs:
+  creer:
+    if: startsWith(github.event.issue.title, 'Rejoindre ') || startsWith(github.event.issue.title, 'Retirer ')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Créer ou retirer un espace
+        env:
+          GH_TOKEN: ${{ secrets.LABZERO_TOKEN }}
+          CLE: ${{ secrets.LABZERO_CLE }}
+          TITRE: ${{ github.event.issue.title }}
+          AUTEUR: ${{ github.event.issue.user.login }}
+          NODE: ${{ github.event.issue.node_id }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          set -uo pipefail
+          supprimer() { gh api graphql -f query='mutation($id:ID!){deleteIssue(input:{issueId:$id}){clientMutationId}}' -f id="$NODE" --silent || true; }
+          if [[ "$TITRE" =~ ^Retirer\ ([0-9a-f]{8})([0-9a-f]{12})$ ]]; then
+            ID="${BASH_REMATCH[1]}"; SIG="${BASH_REMATCH[2]}"
+            ATTENDU=$(printf '%s' "retirer:$ID" | openssl dgst -sha256 -hmac "$CLE" | awk '{print $NF}' | cut -c1-12)
+            if [[ "$SIG" == "$ATTENDU" ]]; then
+              gh api -X DELETE "repos/$ORG/espace-$ID" --silent 2>/dev/null && echo "Espace retiré." || echo "Espace introuvable."
+            else echo "Lien invalide"; fi
+            supprimer; exit 0
+          fi
+          if [[ ! "$TITRE" =~ ^Rejoindre\ ([0-9a-f]{8})([0-9a-f]{12})$ ]]; then echo "Titre non reconnu"; supprimer; exit 0; fi
+          ID="${BASH_REMATCH[1]}"; SIG="${BASH_REMATCH[2]}"
+          ATTENDU=$(printf '%s' "$ID" | openssl dgst -sha256 -hmac "$CLE" | awk '{print $NF}' | cut -c1-12)
+          if [[ "$SIG" != "$ATTENDU" ]]; then echo "Lien invalide"; supprimer; exit 0; fi
+          [[ "$AUTEUR" =~ ^[A-Za-z0-9-]{1,39}$ ]] || { supprimer; exit 0; }
+          NAME="espace-$ID"
+          DEJA=$( { gh api "repos/$ORG/$NAME/collaborators?affiliation=direct" --jq '.[].login' 2>/dev/null; gh api "repos/$ORG/$NAME/invitations" --jq '.[].invitee.login' 2>/dev/null; } | grep -vix "$AUTEUR" || true)
+          if [[ -n "$DEJA" ]]; then echo "Cet espace a déjà un étudiant."; supprimer; exit 0; fi
+          if ! gh api "repos/$ORG/$NAME" --silent 2>/dev/null; then
+            gh api "repos/$ORG/nz-modele/generate" -f owner="$ORG" -f name="$NAME" -F private=true -f description="Espace de projet" --silent 2>/dev/null || { echo "::error::Création impossible (jeton ?)"; exit 1; }
+            sleep 8
+          fi
+          gh api -X PUT "repos/$ORG/$NAME/collaborators/$AUTEUR" -f permission=push --silent 2>/dev/null || { echo "::error::Invitation impossible"; exit 1; }
+          echo "Espace $NAME prêt, invitation envoyée."
+          supprimer
