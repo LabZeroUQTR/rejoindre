@@ -6,7 +6,7 @@ permissions: {}
 concurrency: rejoindre
 jobs:
   creer:
-    if: startsWith(github.event.issue.title, 'Rejoindre ') || startsWith(github.event.issue.title, 'Retirer ')
+    if: startsWith(github.event.issue.title, 'Rejoindre ') || startsWith(github.event.issue.title, 'Retirer ') || startsWith(github.event.issue.title, 'Verrouiller ')
     runs-on: ubuntu-latest
     steps:
       - name: Créer ou retirer un espace
@@ -35,6 +35,30 @@ jobs:
             if [[ "$SIG" == "$ATTENDU" ]]; then
               gh api -X DELETE "repos/$ORG/espace-$ID" --silent 2>/dev/null && echo "Espace retiré." || echo "Espace introuvable."
             else echo "Lien invalide"; fi
+            supprimer; exit 0
+          fi
+          if [[ "$TITRE" =~ ^Verrouiller\ ([0-9a-f]{8})([0-9a-f]{12})$ ]]; then
+            ID="${BASH_REMATCH[1]}"; SIG="${BASH_REMATCH[2]}"
+            ATTENDU=$(printf '%s' "verrouiller:$ID" | openssl dgst -sha256 -hmac "$CLE" | awk '{print $NF}' | cut -c1-12)
+            if [[ "$SIG" != "$ATTENDU" ]]; then note "Lien invalide"; supprimer; exit 0; fi
+            R="$ORG/espace-$ID"
+            gh api "repos/$R" --silent >/dev/null 2>&1 || { note "Espace introuvable."; supprimer; exit 0; }
+            for F in .github/workflows/questionnaire.yml .github/ISSUE_TEMPLATE/questionnaire.yml; do
+              SHA=$(gh api "repos/$R/contents/$F" --jq .sha 2>/dev/null || true)
+              if [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+                gh api -X DELETE "repos/$R/contents/$F" -f message="Questionnaire d’accueil clos" -f sha="$SHA" -f "committer[name]=Lab Zéro UQTR" -f "committer[email]=noreply@github.com" --silent && note "$F retiré." || note "$F : suppression impossible."
+              else note "$F déjà absent."; fi
+            done
+            gh api "repos/$R/contents/README.md" > /tmp/readme.json 2>/dev/null && python3 - <<'PY' && gh api -X PUT "repos/$R/contents/README.md" --input /tmp/put.json --silent && note "README mis à jour." || note "README inchangé."
+          import json,base64,re
+          j=json.load(open('/tmp/readme.json'));t=base64.b64decode(j['content']).decode()
+          n=re.sub(r"## ① Commencez ici.*?(?=\n---)", "## ① Questionnaire d’accueil\n\n✅ Vos réponses sont enregistrées et votre sujet est confirmé. La suite se passe dans les dossiers ci-dessous.\n", t, count=1, flags=re.S)
+          if n==t: raise SystemExit(1)
+          json.dump({"message":"Questionnaire d’accueil clos","sha":j["sha"],"content":base64.b64encode(n.encode()).decode(),"committer":{"name":"Lab Zéro UQTR","email":"noreply@github.com"}},open('/tmp/put.json','w'))
+          PY
+            for N in $(gh api "repos/$R/issues?state=open&per_page=100" --jq '.[] | select(.pull_request==null) | select(.title|startswith("Questionnaire d")) | .number' 2>/dev/null); do
+              gh api -X PATCH "repos/$R/issues/$N" -f state=closed --silent || true
+            done
             supprimer; exit 0
           fi
           if [[ ! "$TITRE" =~ ^Rejoindre\ ([0-9a-f]{8})([0-9a-f]{12})$ ]]; then note "Titre non reconnu"; supprimer; exit 0; fi
