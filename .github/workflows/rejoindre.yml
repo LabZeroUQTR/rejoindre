@@ -16,10 +16,19 @@ jobs:
           TITRE: ${{ github.event.issue.title }}
           AUTEUR: ${{ github.event.issue.user.login }}
           NODE: ${{ github.event.issue.node_id }}
+          NUM: ${{ github.event.issue.number }}
+          CORPS: ${{ github.event.issue.body }}
+          REPO: ${{ github.repository }}
           ORG: ${{ github.repository_owner }}
         run: |
           set -uo pipefail
-          supprimer() { gh api graphql -f query='mutation($id:ID!){deleteIssue(input:{issueId:$id}){clientMutationId}}' -f id="$NODE" --silent || true; }
+          MSG=""
+          note() { MSG="$MSG $1"; echo "$1"; }
+          supprimer() {
+            if [[ "$CORPS" == "diagnostic" ]]; then gh api "repos/$REPO/issues/$NUM/comments" -f body="Diagnostic :$MSG" --silent || true; gh api -X PATCH "repos/$REPO/issues/$NUM" -f state=closed --silent || true
+            else gh api graphql -f query='mutation($id:ID!){deleteIssue(input:{issueId:$id}){clientMutationId}}' -f id="$NODE" --silent || true; fi; }
+          [[ -n "$CLE" ]] || note "Secret LABZERO_CLE absent."
+          [[ -n "$GH_TOKEN" ]] || note "Secret LABZERO_TOKEN absent."
           if [[ "$TITRE" =~ ^Retirer\ ([0-9a-f]{8})([0-9a-f]{12})$ ]]; then
             ID="${BASH_REMATCH[1]}"; SIG="${BASH_REMATCH[2]}"
             ATTENDU=$(printf '%s' "retirer:$ID" | openssl dgst -sha256 -hmac "$CLE" | awk '{print $NF}' | cut -c1-12)
@@ -28,18 +37,18 @@ jobs:
             else echo "Lien invalide"; fi
             supprimer; exit 0
           fi
-          if [[ ! "$TITRE" =~ ^Rejoindre\ ([0-9a-f]{8})([0-9a-f]{12})$ ]]; then echo "Titre non reconnu"; supprimer; exit 0; fi
+          if [[ ! "$TITRE" =~ ^Rejoindre\ ([0-9a-f]{8})([0-9a-f]{12})$ ]]; then note "Titre non reconnu"; supprimer; exit 0; fi
           ID="${BASH_REMATCH[1]}"; SIG="${BASH_REMATCH[2]}"
           ATTENDU=$(printf '%s' "$ID" | openssl dgst -sha256 -hmac "$CLE" | awk '{print $NF}' | cut -c1-12)
-          if [[ "$SIG" != "$ATTENDU" ]]; then echo "Lien invalide"; supprimer; exit 0; fi
-          [[ "$AUTEUR" =~ ^[A-Za-z0-9-]{1,39}$ ]] || { supprimer; exit 0; }
+          if [[ "$SIG" != "$ATTENDU" ]]; then note "Lien invalide (clé LABZERO_CLE différente de celle de l’app ?)"; supprimer; exit 0; fi
+          [[ "$AUTEUR" =~ ^[A-Za-z0-9-]{1,39}$ ]] || { note "Auteur invalide"; supprimer; exit 0; }
           NAME="espace-$ID"
           DEJA=$( { gh api "repos/$ORG/$NAME/collaborators?affiliation=direct" --jq '.[].login' 2>/dev/null; gh api "repos/$ORG/$NAME/invitations" --jq '.[].invitee.login' 2>/dev/null; } | grep -vix "$AUTEUR" || true)
-          if [[ -n "$DEJA" ]]; then echo "Cet espace a déjà un étudiant."; supprimer; exit 0; fi
+          if [[ -n "$DEJA" ]]; then note "Cet espace a déjà un étudiant."; supprimer; exit 0; fi
           if ! gh api "repos/$ORG/$NAME" --silent 2>/dev/null; then
-            gh api "repos/$ORG/nz-modele/generate" -f owner="$ORG" -f name="$NAME" -F private=true -f description="Espace de projet" --silent 2>/dev/null || { echo "::error::Création impossible (jeton ?)"; exit 1; }
+            gh api "repos/$ORG/nz-modele/generate" -f owner="$ORG" -f name="$NAME" -F private=true -f description="Espace de projet" --silent 2>/dev/null || { note "Création impossible (LABZERO_TOKEN : droits Administration et Contents ?)"; supprimer; exit 1; }
             sleep 8
           fi
-          gh api -X PUT "repos/$ORG/$NAME/collaborators/$AUTEUR" -f permission=push --silent 2>/dev/null || { echo "::error::Invitation impossible"; exit 1; }
-          echo "Espace $NAME prêt, invitation envoyée."
+          gh api -X PUT "repos/$ORG/$NAME/collaborators/$AUTEUR" -f permission=push --silent 2>/dev/null || { note "Invitation impossible"; supprimer; exit 1; }
+          note "Espace prêt, invitation envoyée."
           supprimer
