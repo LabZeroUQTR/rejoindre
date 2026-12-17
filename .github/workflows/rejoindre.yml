@@ -43,7 +43,10 @@ jobs:
           if [[ "$SIG" != "$ATTENDU" ]]; then note "Lien invalide (clé LABZERO_CLE différente de celle de l’app ?)"; supprimer; exit 0; fi
           [[ "$AUTEUR" =~ ^[A-Za-z0-9-]{1,39}$ ]] || { note "Auteur invalide"; supprimer; exit 0; }
           NAME="espace-$ID"
-          DEJA=$( { gh api "repos/$ORG/$NAME/collaborators?affiliation=direct" --jq '.[].login' 2>/dev/null; gh api "repos/$ORG/$NAME/invitations" --jq '.[].invitee.login' 2>/dev/null; } | grep -vix "$AUTEUR" || true)
+          DEJA=""
+          if gh api "repos/$ORG/$NAME" --silent >/dev/null 2>&1; then
+            DEJA=$( { gh api "repos/$ORG/$NAME/collaborators?affiliation=direct" --jq '.[].login' 2>/dev/null; gh api "repos/$ORG/$NAME/invitations" --jq '.[].invitee.login' 2>/dev/null; } | grep -E '^[A-Za-z0-9-]{1,39}$' | grep -vix "$AUTEUR" || true)
+          fi
           if [[ -n "$DEJA" ]]; then note "Cet espace a déjà un étudiant."; supprimer; exit 0; fi
           if ! gh api "repos/$ORG/$NAME" --silent 2>/dev/null; then
             gh api "repos/$ORG/nz-modele/generate" -f owner="$ORG" -f name="$NAME" -F private=true -f description="Espace de projet" --silent 2>/dev/null || { note "Création impossible (LABZERO_TOKEN : droits Administration et Contents ?)"; supprimer; exit 1; }
