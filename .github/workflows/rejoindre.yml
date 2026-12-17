@@ -46,7 +46,7 @@ jobs:
             for F in .github/workflows/questionnaire.yml .github/ISSUE_TEMPLATE/questionnaire.yml; do
               SHA=$(gh api "repos/$R/contents/$F" --jq .sha 2>/dev/null || true)
               if [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
-                gh api -X DELETE "repos/$R/contents/$F" -f message="Questionnaire d’accueil clos" -f sha="$SHA" -f "committer[name]=Lab Zéro UQTR" -f "committer[email]=noreply@github.com" --silent && note "$F retiré." || note "$F : suppression impossible."
+                gh api -X DELETE "repos/$R/contents/$F" -f message="Questionnaire d’accueil clos" -f sha="$SHA" -f "committer[name]=Lab Zéro UQTR" -f "committer[email]=noreply@github.com" --silent && note "$F retiré." || note "$F conservé."
               else note "$F déjà absent."; fi
             done
             gh api "repos/$R/contents/README.md" > /tmp/readme.json 2>/dev/null && python3 - <<'PY' && gh api -X PUT "repos/$R/contents/README.md" --input /tmp/put.json --silent && note "README mis à jour." || note "README inchangé."
@@ -59,6 +59,7 @@ jobs:
             for N in $(gh api "repos/$R/issues?state=open&per_page=100" --jq '.[] | select(.pull_request==null) | select(.title|startswith("Questionnaire d")) | .number' 2>/dev/null); do
               gh api -X PATCH "repos/$R/issues/$N" -f state=closed --silent || true
             done
+            gh api -X PATCH "repos/$R" -F has_issues=false --silent && note "Formulaires fermés (onglet Issues désactivé)." || note "Impossible de désactiver les Issues."
             supprimer; exit 0
           fi
           if [[ ! "$TITRE" =~ ^Rejoindre\ ([0-9a-f]{8})([0-9a-f]{12})$ ]]; then note "Titre non reconnu"; supprimer; exit 0; fi
