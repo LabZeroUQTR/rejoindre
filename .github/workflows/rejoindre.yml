@@ -25,7 +25,7 @@ jobs:
           MSG=""
           note() { MSG="$MSG $1"; echo "$1"; }
           supprimer() {
-            if [[ "$CORPS" == "diagnostic" ]]; then gh api "repos/$REPO/issues/$NUM/comments" -f body="Diagnostic :$MSG" --silent || true; gh api -X PATCH "repos/$REPO/issues/$NUM" -f state=closed --silent || true
+            if [[ "$CORPS" == *diagnostic* ]]; then gh api "repos/$REPO/issues/$NUM/comments" -f body="Diagnostic :$MSG" --silent || true; gh api -X PATCH "repos/$REPO/issues/$NUM" -f state=closed --silent || true
             else gh api graphql -f query='mutation($id:ID!){deleteIssue(input:{issueId:$id}){clientMutationId}}' -f id="$NODE" --silent || true; fi; }
           [[ -n "$CLE" ]] || note "Secret LABZERO_CLE absent."
           [[ -n "$GH_TOKEN" ]] || note "Secret LABZERO_TOKEN absent."
